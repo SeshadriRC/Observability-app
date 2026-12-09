@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: observability-app-monitor
+  namespace: observability-app
+  labels:
+    app: observability-app
+    # Match your kube-prometheus-stack Helm release name (commonly 'monitoring' or 'prometheus')
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app: observability-app
+  namespaceSelector:
+    matchNames:
+      - observability-app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

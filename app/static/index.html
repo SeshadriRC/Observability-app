@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Observability Practice App (OTel + Prometheus + Grafana)</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); max-width: 1040px; margin-inline: auto; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    .sub { color: var(--muted); margin-bottom: 18px; font-size: 0.92rem; }
+    .sub a { color: var(--accent); text-decoration: none; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .ok { background: rgba(34, 197, 94, 0.15); color: var(--ok); }
+    .warn { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+    .err { background: rgba(239, 68, 68, 0.15); color: var(--err); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+    input, select, button { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 0.9rem; }
+    button { background: var(--accent); color: #0f172a; border: none; font-weight: 600; cursor: pointer; }
+    button.danger { background: var(--err); color: #fff; }
+    button.warn { background: var(--warn); color: #0f172a; }
+    button.secondary { background: #334155; color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); }
+    .msg { font-size: 0.85rem; color: var(--accent); margin-top: 6px; min-height: 18px; }
+    pre { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 0.78rem; line-height: 1.45; max-height: 300px; color: #cbd5e1; margin: 0; }
+    label { font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <h1>Observability Practice App</h1>
+  <div class="sub">
+    FastAPI + OpenTelemetry Metrics + Prometheus + Grafana &bull;
+    <a href="/metrics" target="_blank">/metrics</a> &bull;
+    <a href="/docs" target="_blank">/docs</a>
+  </div>
+
+  <div class="card">
+    <h2>OpenTelemetry & Service Status</h2>
+    <div id="statusBox">Checking OpenTelemetry status...</div>
+  </div>
+
+  <div class="card">
+    <h2>Create Order (Emits OTel Counters & Histograms)</h2>
+    <div class="row">
+      <select id="itemSelect">
+        <option value="observability-pack">observability-pack ($75)</option>
+        <option value="compute-node">compute-node ($45)</option>
+        <option value="alb-ingress">alb-ingress ($28)</option>
+        <option value="ebs-volume">ebs-volume ($12.50)</option>
+      </select>
+      <input type="number" id="qtyInput" value="1" min="1" max="50" style="width: 90px;" />
+      <select id="paymentSelect">
+        <option value="card">card</option>
+        <option value="upi">upi</option>
+        <option value="invoice">invoice</option>
+      </select>
+      <button onclick="createOrder(false)">Place Order</button>
+      <button class="danger" onclick="createOrder(true)">Simulate Payment Failure (502)</button>
+    </div>
+    <div id="orderMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Traffic, Latency & Chaos Generators</h2>
+    <div class="row">
+      <button onclick="simulateLoad(25, 0.15, 300)">Burst 25 Orders (15% Errors)</button>
+      <button class="secondary" onclick="hitCatalog()">Hit Catalog Cache</button>
+      <button class="warn" onclick="simulateLatency(800)">Inject 800ms Latency</button>
+      <button class="danger" onclick="simulateError(500)">Trigger HTTP 500</button>
+      <button class="danger" onclick="simulateError(503)">Trigger HTTP 503</button>
+    </div>
+    <div class="row" style="margin-top: 10px;">
+      <label>Chaos Error Rate (0-1): <input type="number" id="chaosErrorRate" step="0.1" min="0" max="1" value="0" style="width: 80px;" /></label>
+      <label>Base Latency (ms): <input type="number" id="chaosLatency" step="50" min="0" max="5000" value="0" style="width: 90px;" /></label>
+      <label>Readiness:
+        <select id="chaosReady">
+          <option value="true">Ready (200)</option>
+          <option value="false">Degraded (503)</option>
+        </select>
+      </label>
+      <button class="secondary" onclick="applyChaos()">Apply Chaos</button>
+    </div>
+    <div id="simMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="margin: 0;">Recent Orders</h2>
+      <button class="secondary" onclick="refreshAll()">Refresh All</button>
+    </div>
+    <table>
+      <thead><tr><th>Order ID</th><th>Item</th><th>Qty</th><th>Payment</th><th>Total (USD)</th><th>Gateway Latency</th></tr></thead>
+      <tbody id="ordersBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="margin: 0;">Live Prometheus Metrics Preview (<code>/metrics</code>)</h2>
+      <button class="secondary" onclick="loadMetrics()">Refresh /metrics</button>
+    </div>
+    <pre id="metricsPreview">Loading /metrics...</pre>
+  </div>
+
+  <script>
+    async function loadStatus() {
+      const res = await fetch('/api/observability/status');
+      const data = await res.json();
+      const readyCls = data.chaos.ready ? 'ok' : 'err';
+      const otlpText = data.otlp_enabled ? `OTLP: ${data.otlp_endpoint}` : 'OTLP: disabled (Prometheus /metrics active)';
+      document.getElementById('statusBox').innerHTML = `
+        <span class="pill ${readyCls}">${data.chaos.ready ? 'READY' : 'DEGRADED'}</span>
+        <span style="margin-left:8px;color:#cbd5e1;">
+          service=<b>${data.service_name}</b> v${data.service_version} (${data.environment}) &bull; ${otlpText} &bull; uptime=${data.uptime_seconds}s
+        </span>`;
+      document.getElementById('chaosErrorRate').value = data.chaos.error_rate;
+      document.getElementById('chaosLatency').value = data.chaos.base_latency_ms;
+      document.getElementById('chaosReady').value = String(data.chaos.ready);
+    }
+
+    async function createOrder(simulateError) {
+      const msg = document.getElementById('orderMsg');
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item: document.getElementById('itemSelect').value,
+          quantity: Number(document.getElementById('qtyInput').value || 1),
+          payment_method: document.getElementById('paymentSelect').value,
+          simulate_error: simulateError
+        })
+      });
+      const data = await res.json();
+      msg.textContent = res.ok
+        ? `Order ${data.order.order_id} created ($${data.order.total_usd}, ${data.order.gateway_latency_ms}ms)`
+        : `Error ${res.status}: ${data.detail}`;
+      await refreshAll();
+    }
+
+    async function simulateLoad(count, errorRatio, maxLatencyMs) {
+      const msg = document.getElementById('simMsg');
+      msg.textContent = `Running burst of ${count} simulated orders...`;
+      const res = await fetch('/api/simulate/load', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ count, error_ratio: errorRatio, max_latency_ms: maxLatencyMs })
+      });
+      const data = await res.json();
+      msg.textContent = `Load burst finished: ${data.succeeded} succeeded, ${data.failed} failed`;
+      await refreshAll();
+    }
+
+    async function hitCatalog() {
+      const res = await fetch('/api/catalog');
+      const data = await res.json();
+      document.getElementById('simMsg').textContent = `Catalog read (cache=${data.cache}, items=${data.items.length})`;
+      await loadMetrics();
+    }
+
+    async function simulateLatency(delayMs) {
+      const msg = document.getElementById('simMsg');
+      msg.textContent = `Sleeping ${delayMs}ms...`;
+      const res = await fetch(`/api/simulate/latency?delay_ms=${delayMs}`);
+      const data = await res.json();
+      msg.textContent = `Latency test completed in ${data.delay_ms}ms`;
+      await loadMetrics();
+    }
+
+    async function simulateError(code) {
+      const res = await fetch(`/api/simulate/error?status_code=${code}`);
+      const data = await res.json();
+      document.getElementById('simMsg').textContent = `Triggered HTTP ${res.status}: ${data.detail}`;
+      await loadMetrics();
+    }
+
+    async function applyChaos() {
+      const res = await fetch('/api/chaos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          error_rate: Number(document.getElementById('chaosErrorRate').value),
+          base_latency_ms: Number(document.getElementById('chaosLatency').value),
+          ready: document.getElementById('chaosReady').value === 'true'
+        })
+      });
+      const data = await res.json();
+      document.getElementById('simMsg').textContent =
+        `Chaos updated: error_rate=${data.chaos.error_rate}, base_latency_ms=${data.chaos.base_latency_ms}, ready=${data.chaos.ready}`;
+      await refreshAll();
+    }
+
+    async function loadOrders() {
+      const res = await fetch('/api/orders');
+      const data = await res.json();
+      const tbody = document.getElementById('ordersBody');
+      if (!data.orders.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:#94a3b8;">No orders yet. Place an order or click Burst 25 Orders.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.orders.slice(0, 15).map(o => `
+        <tr>
+          <td>${o.order_id}</td>
+          <td>${o.item}</td>
+          <td>${o.quantity}</td>
+          <td>${o.payment_method}</td>
+          <td>$${o.total_usd}</td>
+          <td>${o.gateway_latency_ms} ms</td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadMetrics() {
+      const res = await fetch('/metrics');
+      const text = await res.text();
+      const filtered = text
+        .split('\n')
+        .filter(line =>
+          line.startsWith('#') ||
+          line.startsWith('http_server_') ||
+          line.startsWith('orders_') ||
+          line.startsWith('order_amount_') ||
+          line.startsWith('payment_gateway_') ||
+          line.startsWith('cache_operations_') ||
+          line.startsWith('chaos_') ||
+          line.startsWith('app_readiness_') ||
+          line.startsWith('target_info')
+        )
+        .join('\n');
+      document.getElementById('metricsPreview').textContent = filtered || text;
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadStatus(), loadOrders(), loadMetrics()]);
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

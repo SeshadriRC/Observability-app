@@ -1,0 +1,10 @@
+.git
+k8s
+scripts
+observability
+docker-compose.yml
+*.md
+__pycache__
+*.pyc
+.pytest_cache
+.venv

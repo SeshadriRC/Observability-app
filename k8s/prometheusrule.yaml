@@ -1,0 +1,51 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: observability-app-alerts
+  namespace: observability-app
+  labels:
+    app: observability-app
+    release: monitoring
+spec:
+  groups:
+    - name: observability-app.rules
+      rules:
+        - alert: ObservabilityAppHigh5xxErrorRate
+          expr: |
+            (
+              sum(rate(http_server_requests_total{status_class="5xx"}[2m]))
+              /
+              clamp_min(sum(rate(http_server_requests_total[2m])), 0.001)
+            ) > 0.05
+            and sum(rate(http_server_requests_total[2m])) > 0.05
+          for: 1m
+          labels:
+            severity: warning
+            service: observability-app
+          annotations:
+            summary: "High HTTP 5xx error rate on observability-app"
+            description: "5xx error ratio exceeded 5% over the last 2 minutes (current: {{ $value | humanizePercentage }})."
+
+        - alert: ObservabilityAppHighP95Latency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum(rate(http_server_request_duration_seconds_bucket[2m])) by (le, route)
+            ) > 0.5
+          for: 2m
+          labels:
+            severity: warning
+            service: observability-app
+          annotations:
+            summary: "High P95 latency on route {{ $labels.route }}"
+            description: "P95 request duration on {{ $labels.route }} has been above 500ms for 2 minutes (current: {{ $value }}s)."
+
+        - alert: ObservabilityAppDegradedReadiness
+          expr: app_readiness_state{service="observability-app"} == 0
+          for: 30s
+          labels:
+            severity: critical
+            service: observability-app
+          annotations:
+            summary: "observability-app readiness degraded"
+            description: "Readiness state gauge is 0 (triggered via /api/chaos or dependency failure)."
